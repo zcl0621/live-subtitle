@@ -11,6 +11,7 @@ final class CaptionEngine {
     private var lastVolatileSource: [Track: String] = [:]   // 每轨上次已送翻译的中间态,去重
     private var volatileInFlight: Set<Track> = []           // 每轨是否有中间态翻译在途,防叠
     private var stopped = false                               // stop 后为 true,阻止旧 consume 继续写共享 store
+    private var reinstallHintReported = false                 // 「重装语言包」提示每场只报一次
     /// 进程级共享声纹抽取器(持具体类型:prepare 不在 protocol 上,attributor 拿协议接缝)。
     /// 共享而非 per-engine:模型加载 + ~3s CoreML 预热整个进程只付一次(prepare 幂等);
     /// 丢弃的 engine 不会被慢速首次下载的 prepare 钩住不释放;快速 stop/start 也不会
@@ -121,6 +122,12 @@ final class CaptionEngine {
                                             store.attachTranslation(id: id, zh: zh)
                                         } else {
                                             store.markTranslationFailed(id: id)   // 失败打标,UI 回退显原文
+                                            // 重建 session 也失败 → 多半语言包坏了/没了,给一次可操作提示。
+                                            // 退避期 30s 一轮,不加这个开关会每轮弹一次。
+                                            if track.translator.consumeReinstallHint(), !self.reinstallHintReported {
+                                                self.reinstallHintReported = true
+                                                onError("翻译持续失败:请在 系统设置→通用→语言与地区→翻译语言 删除并重新下载 中文(简体)")
+                                            }
                                         }
                                     }
                                 }

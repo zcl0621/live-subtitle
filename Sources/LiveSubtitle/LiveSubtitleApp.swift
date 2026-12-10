@@ -125,9 +125,8 @@ struct LiveSubtitleApp: App {
         if store.isRunning {
             engine?.stop(); engine = nil; overlay.hide(); store.isRunning = false; status = ""
         } else {
-            // 权限在此刻(真正要用时)请求,不在启动时。
-            // 启动阶段同时拉起麦克风 + 屏幕录制两个 TCC 流程会导致 MenuBarExtra 的状态栏项建不出来
-            // (实测:单独请求任一项都正常,两项同时请求则菜单栏无图标,延后请求也无效)。
+            // 权限在此刻(真正要用时)请求,不在启动时 —— 这是 macOS 惯例:用到才问。
+            // (曾怀疑「启动时同时请求两项权限」导致菜单栏图标消失,后已证伪,见 docs/architecture.md。)
             PermissionsManager.requestAll()
             let e = CaptionEngine(store: store)
             engine = e

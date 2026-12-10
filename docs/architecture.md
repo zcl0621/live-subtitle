@@ -48,7 +48,7 @@ MicSource (AVAudioEngine 裸采集, 取 0 声道)            ─┤  FormatConve
 - 只有英文会议翻译。中文会议整条翻译链路不启动（不暖机、不起边说边译循环），显示模式实际退化为只显示原文。
 - 终句：显示模式含译文时，终句定稿后送翻译，结果按行 id 回填。
 - 边说边译（控制面板开关，默认开）：每 450ms 把各轨当前中间态送翻译，内容没变或上一次还没回来就跳过。这时的译文标记为临时（`translationProvisional`）；终句的成句译文到了就覆盖，终句翻译失败时不把半句译文当定稿，回退显示原文。
-- 翻译失败：先丢掉旧 session、重建一次再试；重建也失败就 30 秒内不再重建。行被标为 `translationFailed`，界面显示原文，不会一直停在“翻译中…”。这是 2026-08-15 修的：之前一次失效后整场都翻不出来，只能去系统设置重新下载语言包。`TranslationService` 里有 `needsLanguagePackReinstall` 提示位，但目前没有界面读它。
+- 翻译失败：先丢掉旧 session、重建一次再试；重建也失败就 30 秒内不再重建。行被标为 `translationFailed`，界面显示原文，不会一直停在“翻译中…”。这是 2026-08-15 修的：之前一次失效后整场都翻不出来，只能去系统设置重新下载语言包。重建也失败时 `TranslationService` 置 `needsLanguagePackReinstall`，`CaptionEngine` 在定稿句翻译失败时读取它，控制面板提示去系统设置删掉并重新下载中文语言包，每场最多提示一次。
 - 暖机失败（多半是没装中文语言包）时，控制面板提示一次去系统设置安装；每条轨都会各自尝试暖机。
 
 **浮窗**
@@ -85,7 +85,7 @@ MicSource (AVAudioEngine 裸采集, 取 0 声道)            ─┤  FormatConve
 
 **麦克风不开 VoiceProcessing（回声消除）。** 2026-07-09 真机实测加社区项目的经验，VP 对这套双轨方案只有坏处：输入变成多声道（7 或 9 路，数量还会变），整体下混后是静音；扬声器音量被压低；ScreenCaptureKit 采到的系统音变得接近静音；而且消不掉别的 app 从扬声器放出来的对方声音。现在是裸采集，只取 0 声道。
 
-**界面是普通窗口 app，不是菜单栏 app。** 2026-07-30 改的。原来用 `MenuBarExtra`，从访达启动时菜单栏图标始终不出现：状态项已注册、app 正常运行、没有任何报错。用最小测试 app 二分过（样式、`Settings` 场景、delegate adaptor、权限请求组合、全新 bundle id），根因没查到，于是改成 `WindowGroup` 控制面板加 `Settings` 场景。曾怀疑是“启动时同时请求两项权限”造成的，后来去掉权限请求也复现，这个怀疑不成立。`PermissionsManager` 和 `LiveSubtitleApp.toggle()` 的注释里还写着这个旧判断，以本段为准。
+**界面是普通窗口 app，不是菜单栏 app。** 2026-07-30 改的。原来用 `MenuBarExtra`，从访达启动时菜单栏图标始终不出现：状态项已注册、app 正常运行、没有任何报错。用最小测试 app 二分过（样式、`Settings` 场景、delegate adaptor、权限请求组合、全新 bundle id），根因没查到，于是改成 `WindowGroup` 控制面板加 `Settings` 场景。曾怀疑是“启动时同时请求两项权限”造成的，后来去掉权限请求也复现，这个怀疑不成立。权限仍在点“开始字幕”时请求，理由是 macOS 用到才问的惯例，不是这个已证伪的判断。
 
 **构建用 SwiftPM 加打包脚本，不用 `.xcodeproj`。** 单一可执行 target，测试用 `@testable import`。要拿 TCC 授权必须是 `.app`，由 `scripts/build-app.sh` 生成 Info.plist 并签名。
 
