@@ -42,7 +42,7 @@ MicSource (AVAudioEngine 裸采集, 取 0 声道)            ─┤  FormatConve
 
 **识别与上屏**
 - 中间态先进 `pendingVolatile` 暂存，每 120ms 统一刷到屏上，防止两轨高频更新引起闪烁。终句不节流，立即上屏，并在原位把该轨的灰字行升级为定稿（同一个 id）。
-- `SubtitleStore.lines` 在多次开停之间不清空，每次开始换一个 `sessionID`，导出按它切出“最后一场”。最多保留 2000 行，超出丢最旧的。
+- `SubtitleStore.lines` 在多次开停之间不清空，每次开始换一个 `sessionID`，导出按它切出“最后一场”。最多保留 2000 行，超出丢最旧的。屏上只显示本场：`beginSession` 记下本场起点，字幕条和小窗都读 `visibleLines`，上一场的行留在内存里只供导出。控制面板「清空字幕」（`clearAll`，要二次确认）才会连历史一起丢掉，清完就没有可导出的内容。
 
 **翻译**
 - 只有英文会议翻译。中文会议整条翻译链路不启动（不暖机、不起边说边译循环），显示模式实际退化为只显示原文。
@@ -53,7 +53,7 @@ MicSource (AVAudioEngine 裸采集, 取 0 声道)            ─┤  FormatConve
 
 **浮窗**
 - 字幕条（bar）：显示最近 3 行，默认点击穿透；打开“布局编辑”后才可拖动，位置存 `ls.barX/Y`，宽度 600–1400 可调。
-- 小窗（mini）：全部历史，可滚动、可拖动、可缩放，位置和尺寸存 `ls.miniX/Y/W/H`。里面可以点说话人标签改名，所以面板是 `KeyablePanel`（能拿键盘焦点）。
+- 小窗（mini）：本场历史，可滚动、可拖动、可缩放，位置和尺寸存 `ls.miniX/Y/W/H`。里面可以点说话人标签改名，所以面板是 `KeyablePanel`（能拿键盘焦点）。
 - Pin：开启时面板层级为 `.screenSaver`，关闭时为 `.floating`。
 - 设置（显示模式、形态、透明度、字号、Pin、会议语种、声纹参数、DeepSeek key、vault 路径等）都存 `UserDefaults`，键名前缀 `ls.`。
 

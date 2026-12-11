@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 小窗:全部历史 + 竖向滚动,新句自动滚到底。复用 SubtitleLineRow。
+/// 小窗:本场历史 + 竖向滚动,新句自动滚到底。复用 SubtitleLineRow。
+/// 只渲染 `visibleLines`(本场) —— 上一场的行还在 store 里供导出,但不再上屏。
 /// 点说话人标签可改名(字幕条是点击穿透的浮窗,改名只在这里做)。
 struct MiniWindowView: View {
     var store: SubtitleStore
@@ -23,7 +24,7 @@ struct MiniWindowView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(store.lines) { line in
+                        ForEach(store.visibleLines) { line in
                             SubtitleLineRow(line: line, displayMode: store.effectiveDisplayMode,
                                             fontSize: store.fontSize,
                                             speakerName: store.displayName(for: line.speaker),
@@ -34,7 +35,7 @@ struct MiniWindowView: View {
                     }
                     .padding(14)
                 }
-                .onChange(of: store.lines.count) {
+                .onChange(of: store.visibleLines.count) {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }

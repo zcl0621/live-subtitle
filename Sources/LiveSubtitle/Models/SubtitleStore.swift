@@ -125,6 +125,18 @@ final class SubtitleStore {
     /// 两处必须用同一个时刻切换:第一条终句既把导出锚点挪到本场,也让上一场的改名作废。
     private var renamesPendingExpiry = false
 
+    /// 本场的行在 `lines` 里从哪儿开始。
+    ///
+    /// `lines` 跨会话不清空(理由见 `beginSession`),但**屏上只该显示本场** ——
+    /// 上一场留在内存里是为了导出和不误删,不是为了继续糊在屏幕上让新句子往后堆。
+    /// 用下标而不是每次刷新 `filter { $0.sessionID == sessionID }`:本场的行必然是
+    /// `lines` 尾部的一段连续区间(只在尾部追加、只从头部截断),维护一个起点比扫全表便宜。
+    private var sessionStart = 0
+
+    /// 屏上该渲染的行 = 本场的行。**UI 一律读它,不读 `lines`**;
+    /// `lines` 是含历史的全量,只给导出和内部索引用。
+    var visibleLines: ArraySlice<SubtitleLine> { lines[sessionStart...] }
+
     /// 每条轨的"当前未定稿灰字行"id;定稿后清除。
     /// 用 id(而非绝对下标),这样截断旧行后仍能正确定位,不会失效或错位。
     private var volatileIndex: [Track: UUID] = [:]
@@ -182,6 +194,8 @@ final class SubtitleStore {
     func beginSession(language: MeetingLanguage) {
         sessionLanguage = language
         sessionID = UUID()
+        // 屏幕从这里往后才是本场:上一场的行仍在 lines 里(导出要用),但不再上屏。
+        sessionStart = lines.count
         // 上一场遗留的灰字行不再当作本场的中间态复用:否则本场第一句会去改写一条盖着
         // 上一场章的行,定稿后既插在历史中间、又落在本场的导出分段之外。
         volatileIndex.removeAll()
@@ -190,6 +204,20 @@ final class SubtitleStore {
         // 多半不是同一个人;留着映射 = 自信地叫错人),但**推迟到本场第一条终句**再清
         // —— 在那之前导出取的还是上一场的行,理由见 renamesPendingExpiry。
         renamesPendingExpiry = true
+    }
+
+    /// 手动清空:把内存里的全部字幕行连同本场状态一起丢掉(控制面板的「清空字幕」)。
+    ///
+    /// 与 `beginSession` 只挪显示起点不同 —— 这里是用户明确要求丢弃,清完导出也就无从导起
+    /// (`lastSessionLines` 会返回空)。所以调用方该先确认一次。
+    func clearAll() {
+        lines.removeAll()
+        indexByID.removeAll()
+        volatileIndex.removeAll()
+        pendingVolatile.removeAll()
+        sessionStart = 0
+        speakerNames.removeAll()
+        renamesPendingExpiry = false   // 映射已经空了,没有「待作废」这回事了
     }
 
     /// 本场产出第一条终句 = 导出锚点从上一场挪到本场,上一场的改名就此作废。
@@ -308,7 +336,9 @@ final class SubtitleStore {
     /// 超过上限则丢弃最旧的行并重建 indexByID。当前未定稿行总在尾部,不会被丢。
     private func trimIfNeeded() {
         guard lines.count > maxLines else { return }
-        lines.removeFirst(lines.count - maxLines)
+        let dropped = lines.count - maxLines
+        lines.removeFirst(dropped)
+        sessionStart = max(0, sessionStart - dropped)   // 起点跟着左移,否则本场的行会被切掉
         indexByID.removeAll(keepingCapacity: true)
         for (i, line) in lines.enumerated() { indexByID[line.id] = i }
     }

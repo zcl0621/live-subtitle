@@ -9,6 +9,8 @@ struct LiveSubtitleApp: App {
     @State private var status = ""
     @State private var exportStatus = ""
     @State private var isExporting = false
+    /// 清空字幕的二次确认。清空是不可逆的(连带把还能导出的内容一起丢掉),不该一点就没。
+    @State private var confirmingClear = false
 
     @Environment(\.openSettings) private var openSettings
 
@@ -76,6 +78,20 @@ struct LiveSubtitleApp: App {
             if !exportStatus.isEmpty {
                 Text(exportStatus).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            // 平时不用点:重新「开始字幕」本来就只显示本场。这个按钮是给「本场说岔了想重来」
+            // 和「不想让上一场留在内存里」用的 —— 它连历史一起丢,所以要确认。
+            Button("清空字幕") { confirmingClear = true }
+                .disabled(store.lines.isEmpty)
+                .frame(maxWidth: .infinity)
+                .confirmationDialog("清空全部字幕?", isPresented: $confirmingClear) {
+                    Button("清空", role: .destructive) {
+                        store.clearAll()
+                        exportStatus = ""      // 旧的导出结果提示已经不对应任何内容了
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("屏上和内存里的字幕(含上一场)全部丢弃,清完就没东西可导出到 Obsidian 了。")
+                }
             Button("设置…") { openSettings() }   // 退出走 app 菜单 / ⌘Q
         }
         .padding(16)

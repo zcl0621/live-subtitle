@@ -75,7 +75,7 @@ struct SubtitleBarView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)          // 把字幕气泡顶到 panel 底部,上方多余高度透明
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(store.lines.suffix(3)) { line in
+                ForEach(store.visibleLines.suffix(3)) { line in
                     SubtitleLineRow(line: line, displayMode: store.effectiveDisplayMode,
                                     fontSize: store.fontSize,
                                     speakerName: store.displayName(for: line.speaker))

@@ -8,6 +8,44 @@ final class SubtitleStoreTests: XCTestCase {
         UserDefaults(suiteName: "test.ls.\(UUID().uuidString)")!
     }
 
+    // MARK: - 会话可见区间 / 清空
+
+    func testBeginSessionHidesPreviousSessionButKeepsItForExport() {
+        let s = SubtitleStore()
+        s.beginSession(language: .english)
+        _ = s.commitFinal(track: .system, text: "Old one.")
+        s.beginSession(language: .english)
+        XCTAssertTrue(s.visibleLines.isEmpty, "新一场屏上不该还挂着上一场的行")
+        XCTAssertEqual(s.lines.count, 1, "上一场仍留在内存里供导出")
+        _ = s.commitFinal(track: .system, text: "New one.")
+        XCTAssertEqual(Array(s.visibleLines).map(\.original), ["New one."])
+    }
+
+    func testVisibleLinesSurviveTrim() {
+        let s = SubtitleStore()
+        s.beginSession(language: .english)
+        // 灌到超过 maxLines(2000),迫使从头截断,起点必须跟着左移
+        for i in 0..<2100 { _ = s.commitFinal(track: .system, text: "line \(i)") }
+        XCTAssertEqual(s.lines.count, 2000)
+        XCTAssertEqual(s.visibleLines.count, 2000, "本场的行不该被起点切没")
+        XCTAssertEqual(s.visibleLines.last?.original, "line 2099")
+    }
+
+    func testClearAllDropsEverything() {
+        let s = SubtitleStore()
+        s.beginSession(language: .english)
+        let id = s.commitFinal(track: .system, text: "One.")
+        s.rename(SpeakerID(track: .system, kind: .cluster(2)), to: "老王")
+        s.clearAll()
+        XCTAssertTrue(s.lines.isEmpty)
+        XCTAssertTrue(s.visibleLines.isEmpty)
+        XCTAssertTrue(s.speakerNames.isEmpty)
+        // 清完再来的行要能正常上屏(索引/起点都归零了)
+        s.attachTranslation(id: id, zh: "旧行")      // 旧 id 已失效,不该崩也不该复活
+        _ = s.commitFinal(track: .system, text: "Two.")
+        XCTAssertEqual(Array(s.visibleLines).map(\.original), ["Two."])
+    }
+
     func testVolatileUpsertKeepsSingleLinePerSpeaker() {
         let s = SubtitleStore()
         s.upsertVolatile(track: .system, text: "Hey")
