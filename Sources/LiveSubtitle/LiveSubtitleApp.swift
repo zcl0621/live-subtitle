@@ -3,7 +3,9 @@ import AppKit
 
 @main
 struct LiveSubtitleApp: App {
-    @State private var store = SubtitleStore()
+    @State private var store: SubtitleStore
+    @State private var assistant: MeetingAssistant
+    @State private var assistantPanel = AssistantPanelController()
     @State private var engine: CaptionEngine?
     @State private var overlay = OverlayController()
     @State private var status = ""
@@ -13,6 +15,13 @@ struct LiveSubtitleApp: App {
     @State private var confirmingClear = false
 
     @Environment(\.openSettings) private var openSettings
+
+    init() {
+        // 助手要拿同一个 store,@State 的属性初始化器互相引用不了,只能在 init 里一起造。
+        let s = SubtitleStore()
+        _store = State(initialValue: s)
+        _assistant = State(initialValue: MeetingAssistant(store: s))
+    }
 
     var body: some Scene {
         // 普通窗口 app(不再是菜单栏 app):控制面板是一个正常窗口,Dock 里有图标。
@@ -68,6 +77,25 @@ struct LiveSubtitleApp: App {
             slider("字号", value: $s.fontSize, in: 16...32, step: 1, display: "\(Int(store.fontSize))")
             if store.overlayMode == .bar {
                 slider("字幕条宽度", value: $s.barWidth, in: 600...1400, step: 20, display: "\(Int(store.barWidth))")
+            }
+
+            Divider()
+
+            Toggle("会议助手(总结 / 背景 / 建议)", isOn: $s.assistantEnabled)
+                .onChange(of: store.assistantEnabled) { assistantToggled() }
+            if store.assistantEnabled {
+                TextField("本场议题(可空,帮助检索记忆)", text: $s.meetingTopic)
+                    .textFieldStyle(.roundedBorder)
+                Text(store.hindsightWriteBack
+                     ? "开启后字幕会实时发给 \(store.llmProvider.displayName),会后纪要自动写回 Hindsight。"
+                     : "开启后字幕会实时发给 \(store.llmProvider.displayName)。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !assistant.writeBackStatus.isEmpty {
+                Text(assistant.writeBackStatus).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
@@ -140,6 +168,9 @@ struct LiveSubtitleApp: App {
     @MainActor private func toggle() {
         if store.isRunning {
             engine?.stop(); engine = nil; overlay.hide(); store.isRunning = false; status = ""
+            // 写回在后台跑完,结果显示在控制面板;助手窗随字幕一起收起
+            assistant.finish(writeBack: true)
+            assistantPanel.hide()
         } else {
             // 权限在此刻(真正要用时)请求,不在启动时 —— 这是 macOS 惯例:用到才问。
             // (曾怀疑「启动时同时请求两项权限」导致菜单栏图标消失,后已证伪,见 docs/architecture.md。)
@@ -149,6 +180,25 @@ struct LiveSubtitleApp: App {
             overlay.show(store: store)
             e.start(onError: { status = $0 })
             store.isRunning = true
+            // 必须在 CaptionEngine.init 之后:助手按 store 刚换好的 sessionID 认本场的行
+            if store.assistantEnabled { startAssistant() }
+        }
+    }
+
+    @MainActor private func startAssistant() {
+        assistant.begin()
+        assistantPanel.show(store: store, assistant: assistant)
+    }
+
+    /// 会中开关助手。中途关掉 = 不想再上云,所以也不写回。
+    @MainActor private func assistantToggled() {
+        guard store.isRunning else { return }
+        if store.assistantEnabled {
+            // 开了多个控制面板窗口时 onChange 会各触发一次,别把刚开始的助手重置一遍
+            if !assistant.isActive { startAssistant() }
+        } else {
+            assistant.finish(writeBack: false)
+            assistantPanel.hide()
         }
     }
 }
