@@ -15,6 +15,52 @@ final class SubtitleStore {
     var barWidth: Double { didSet { defaults.set(barWidth, forKey: "ls.barWidth") } }
     var deepSeekAPIKey: String { didSet { defaults.set(deepSeekAPIKey, forKey: "ls.deepSeekKey") } }
     var obsidianVaultPath: String { didSet { defaults.set(obsidianVaultPath, forKey: "ls.vaultPath") } }
+
+    // MARK: - 大模型(导出总结 + 会议助手共用)
+
+    /// 用哪家大模型。默认 DeepSeek:老版本只有 DeepSeek,升级后行为不变。
+    var llmProvider: LLMProvider { didSet { defaults.set(llmProvider.rawValue, forKey: "ls.llmProvider") } }
+    /// 空 = 用该 provider 的默认模型(`LLMProvider.defaultModel`)。
+    var deepSeekModel: String { didSet { defaults.set(deepSeekModel, forKey: "ls.deepSeekModel") } }
+    var openCodeGoAPIKey: String { didSet { defaults.set(openCodeGoAPIKey, forKey: "ls.openCodeGoKey") } }
+    var openCodeGoModel: String { didSet { defaults.set(openCodeGoModel, forKey: "ls.openCodeGoModel") } }
+
+    /// 按当前设置取一份调用配置快照。`sessionID` 给 OpenCode Go 的会话头用(一场会议一个)。
+    func llmConfig(sessionID: String?) -> LLMConfig {
+        switch llmProvider {
+        case .deepSeek:
+            LLMConfig(provider: .deepSeek, apiKey: deepSeekAPIKey, model: deepSeekModel, sessionID: sessionID)
+        case .openCodeGo:
+            LLMConfig(provider: .openCodeGo, apiKey: openCodeGoAPIKey, model: openCodeGoModel, sessionID: sessionID)
+        }
+    }
+
+    // MARK: - Hindsight + 会议助手
+
+    nonisolated static let defaultHindsightURL = "http://127.0.0.1:8888"
+    nonisolated static let defaultHindsightBank = "coding-agent::main"
+    nonisolated static let defaultHindsightWriteTags = "meeting, source:live-subtitle"
+
+    var hindsightURL: String { didSet { defaults.set(hindsightURL, forKey: "ls.hindsightURL") } }
+    var hindsightBank: String { didSet { defaults.set(hindsightBank, forKey: "ls.hindsightBank") } }
+    /// recall 只取带这些标签的记忆(逗号分隔);空 = 不过滤。
+    var hindsightRecallTags: String { didSet { defaults.set(hindsightRecallTags, forKey: "ls.hindsightRecallTags") } }
+    /// 停止字幕后自动把本场纪要写回 Hindsight。
+    var hindsightWriteBack: Bool { didSet { defaults.set(hindsightWriteBack, forKey: "ls.hindsightWriteBack") } }
+    /// 写回时打的标签(逗号分隔)。默认带 `meeting`,和 coding agent 的 `project:*` 标签分开。
+    var hindsightWriteTags: String { didSet { defaults.set(hindsightWriteTags, forKey: "ls.hindsightWriteTags") } }
+    /// 会议助手总开关。默认关:开了才会把转录实时发到云端大模型和 Hindsight。
+    var assistantEnabled: Bool { didSet { defaults.set(assistantEnabled, forKey: "ls.assistantEnabled") } }
+    /// 本场议题(可空),拼进 recall query 和提示词。
+    var meetingTopic: String { didSet { defaults.set(meetingTopic, forKey: "ls.meetingTopic") } }
+
+    /// "a, b，c" → ["a", "b", "c"]。中英文逗号都认,去空白、去空项、去重(保序)。
+    static func parseTags(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        return raw.split(whereSeparator: { $0 == "," || $0 == "，" || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
     /// 边说边译:对未定稿的中间态也翻译(降延迟,代价是译文会随句子生长而跳变)。
     var translateVolatile: Bool { didSet { defaults.set(translateVolatile, forKey: "ls.translateVolatile") } }
     /// 会议语种设置 =【下一场】用哪种语种开字幕。改它不影响已在跑的这一场:
@@ -133,6 +179,13 @@ final class SubtitleStore {
     /// `lines` 尾部的一段连续区间(只在尾部追加、只从头部截断),维护一个起点比扫全表便宜。
     private var sessionStart = 0
 
+    /// 有史以来定稿过多少条终句,只增不减(`clearAll` 和截断都不动它)。
+    /// 给会议助手算「上次之后新来了几句」:用行数差不行 —— 清空和超 2000 行截断都会让行数变小,
+    /// 差值变负,自动刷新就停摆了。
+    private(set) var finalsCommitted = 0
+    /// `clearAll` 的次数。会议助手据此知道「用户把字幕丢了」,要把基于旧内容的总结一起丢掉。
+    private(set) var clearCount = 0
+
     /// 屏上该渲染的行 = 本场的行。**UI 一律读它,不读 `lines`**;
     /// `lines` 是含历史的全量,只给导出和内部索引用。
     var visibleLines: ArraySlice<SubtitleLine> { lines[sessionStart...] }
@@ -161,6 +214,17 @@ final class SubtitleStore {
         barWidth = defaults.object(forKey: "ls.barWidth") as? Double ?? 900
         deepSeekAPIKey = defaults.string(forKey: "ls.deepSeekKey") ?? ""
         obsidianVaultPath = defaults.string(forKey: "ls.vaultPath") ?? ""
+        llmProvider = LLMProvider(rawValue: defaults.string(forKey: "ls.llmProvider") ?? "") ?? .deepSeek
+        deepSeekModel = defaults.string(forKey: "ls.deepSeekModel") ?? ""
+        openCodeGoAPIKey = defaults.string(forKey: "ls.openCodeGoKey") ?? ""
+        openCodeGoModel = defaults.string(forKey: "ls.openCodeGoModel") ?? ""
+        hindsightURL = defaults.string(forKey: "ls.hindsightURL") ?? Self.defaultHindsightURL
+        hindsightBank = defaults.string(forKey: "ls.hindsightBank") ?? Self.defaultHindsightBank
+        hindsightRecallTags = defaults.string(forKey: "ls.hindsightRecallTags") ?? ""
+        hindsightWriteBack = defaults.object(forKey: "ls.hindsightWriteBack") as? Bool ?? true
+        hindsightWriteTags = defaults.string(forKey: "ls.hindsightWriteTags") ?? Self.defaultHindsightWriteTags
+        assistantEnabled = defaults.bool(forKey: "ls.assistantEnabled")
+        meetingTopic = defaults.string(forKey: "ls.meetingTopic") ?? ""
         translateVolatile = defaults.object(forKey: "ls.translateVolatile") as? Bool ?? true
         let language = MeetingLanguage(rawValue: defaults.string(forKey: "ls.meetingLanguage") ?? "") ?? .english
         meetingLanguage = language
@@ -218,6 +282,7 @@ final class SubtitleStore {
         sessionStart = 0
         speakerNames.removeAll()
         renamesPendingExpiry = false   // 映射已经空了,没有「待作废」这回事了
+        clearCount += 1
     }
 
     /// 本场产出第一条终句 = 导出锚点从上一场挪到本场,上一场的改名就此作废。
@@ -270,6 +335,7 @@ final class SubtitleStore {
     @discardableResult
     func commitFinal(track: Track, text: String) -> UUID {
         expireRenamesIfNeeded()        // 本场第一条终句 → 上一场的改名作废(与导出锚点同一刻)
+        finalsCommitted += 1
         pendingVolatile[track] = nil   // 定稿后丢弃陈旧暂存中间态
         if let id = volatileIndex[track], let i = index(of: id) {
             lines[i].original = text

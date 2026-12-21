@@ -4,7 +4,7 @@ import SwiftUI
 /// borderless 的 NSPanel 默认 `canBecomeKey == false`,里头的 TextField 收不到键盘
 /// —— 小窗要支持点标签改名,必须能成 key。仍带 `.nonactivatingPanel`:
 /// 点它只让这个浮窗取得键盘焦点,不把整个 app 激活到前台(不打断正在开的会)。
-private final class KeyablePanel: NSPanel {
+final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
@@ -194,9 +194,15 @@ final class OverlayController {
         if let o = resizeObserver { NotificationCenter.default.removeObserver(o); resizeObserver = nil }
     }
 
+    private func clampToScreen(_ p: NSPanel) { PanelPlacement.clampToScreen(p) }
+}
+
+/// 浮窗摆放的共用逻辑(字幕浮窗和助手窗都用)。
+@MainActor
+enum PanelPlacement {
     /// 把浮窗【完整】夹进某个屏幕的可见区——只判"有交集"是不够的(一角在屏内、其余溢出也会通过)。
     /// 覆盖溢出来源:恢复的旧坐标(拔显示器/改分辨率)、字幕条加宽、小窗尺寸恢复。
-    private func clampToScreen(_ p: NSPanel) {
+    static func clampToScreen(_ p: NSPanel) {
         let frame = p.frame
         // 取与窗口重叠最多的屏;完全在屏外时退到主屏
         let screen = NSScreen.screens.max {
@@ -209,7 +215,7 @@ final class OverlayController {
         if origin != frame.origin { p.setFrameOrigin(origin) }
     }
 
-    private func overlapArea(_ a: NSRect, _ b: NSRect) -> CGFloat {
+    private static func overlapArea(_ a: NSRect, _ b: NSRect) -> CGFloat {
         let r = a.intersection(b)
         return r.isNull ? 0 : r.width * r.height
     }

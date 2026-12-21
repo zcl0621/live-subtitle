@@ -1,10 +1,16 @@
 import SwiftUI
 import AppKit
 
-/// 设置页:会议语种 + 我的声纹 + DeepSeek API Key + Obsidian vault 路径选择。
+/// 设置页:会议语种 + 我的声纹 + 说话人判定 + 大模型 + Hindsight + Obsidian vault 路径选择。
 @MainActor
 struct SettingsView: View {
     @Bindable var store: SubtitleStore
+    @State private var llmTestResult = ""
+    @State private var llmTesting = false
+    @State private var goModels: [String] = []
+    @State private var hindsightTestResult = ""
+    @State private var hindsightTesting = false
+    @State private var banks: [String] = []
 
     var body: some View {
         Form {
@@ -60,10 +66,8 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("DeepSeek") {
-                SecureField("DeepSeek API Key", text: $store.deepSeekAPIKey)
-                    .textFieldStyle(.roundedBorder)
-            }
+            llmSection
+            hindsightSection
 
             Section("Obsidian") {
                 HStack(alignment: .firstTextBaseline) {
@@ -81,6 +85,129 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .padding()
         .frame(width: 420)
+    }
+
+    // MARK: - 大模型
+
+    @ViewBuilder private var llmSection: some View {
+        Section("大模型(导出总结 + 会议助手)") {
+            Picker("来源", selection: $store.llmProvider) {
+                ForEach(LLMProvider.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            switch store.llmProvider {
+            case .deepSeek:
+                SecureField("DeepSeek API Key", text: $store.deepSeekAPIKey)
+                    .textFieldStyle(.roundedBorder)
+                TextField("模型", text: $store.deepSeekModel, prompt: Text(LLMProvider.deepSeek.defaultModel))
+                    .textFieldStyle(.roundedBorder)
+            case .openCodeGo:
+                SecureField("OpenCode Go API Key", text: $store.openCodeGoAPIKey)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("模型", text: $store.openCodeGoModel, prompt: Text(LLMProvider.openCodeGo.defaultModel))
+                        .textFieldStyle(.roundedBorder)
+                    if !goModels.isEmpty {
+                        Menu("选择") {
+                            ForEach(goModels, id: \.self) { m in Button(m) { store.openCodeGoModel = m } }
+                        }
+                        .fixedSize()
+                    }
+                    Button("获取列表") { fetchGoModels() }.disabled(llmTesting)
+                }
+                Text("OpenCode Go 官方说它是给编程 agent 用的,会监控异常流量;用量大时可能被限流,可随时切回 DeepSeek。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("测试") { testLLM() }.disabled(llmTesting)
+                if llmTesting { ProgressView().controlSize(.small) }
+                Text(llmTestResult).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    private func testLLM() {
+        llmTesting = true
+        llmTestResult = ""
+        let config = store.llmConfig(sessionID: nil)
+        Task {
+            do {
+                let reply = try await ChatClient(config: config).complete(
+                    system: "只返回一个 JSON 对象。", user: #"返回 {"ok":true}"#, json: true, timeout: 20)
+                llmTestResult = reply.contains("true") ? "可用(\(config.resolvedModel))" : "有响应但内容不对:\(reply.prefix(60))"
+            } catch {
+                llmTestResult = "失败:\(ChatClient.shortReason(error))"
+            }
+            llmTesting = false
+        }
+    }
+
+    private func fetchGoModels() {
+        llmTesting = true
+        let config = store.llmConfig(sessionID: nil)
+        Task {
+            do {
+                goModels = try await ChatClient(config: config).listModels().sorted()
+                llmTestResult = "共 \(goModels.count) 个模型"
+            } catch {
+                llmTestResult = "获取失败:\(ChatClient.shortReason(error))"
+            }
+            llmTesting = false
+        }
+    }
+
+    // MARK: - Hindsight
+
+    @ViewBuilder private var hindsightSection: some View {
+        Section("Hindsight 记忆(会议助手)") {
+            TextField("地址", text: $store.hindsightURL, prompt: Text(SubtitleStore.defaultHindsightURL))
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                TextField("Bank", text: $store.hindsightBank, prompt: Text(SubtitleStore.defaultHindsightBank))
+                    .textFieldStyle(.roundedBorder)
+                if !banks.isEmpty {
+                    Menu("选择") {
+                        ForEach(banks, id: \.self) { b in Button(b) { store.hindsightBank = b } }
+                    }
+                    .fixedSize()
+                }
+            }
+            TextField("检索标签(逗号分隔,空 = 不过滤)", text: $store.hindsightRecallTags)
+                .textFieldStyle(.roundedBorder)
+            Toggle("会后自动写回纪要", isOn: $store.hindsightWriteBack)
+            TextField("写回标签", text: $store.hindsightWriteTags, prompt: Text(SubtitleStore.defaultHindsightWriteTags))
+                .textFieldStyle(.roundedBorder)
+                .disabled(!store.hindsightWriteBack)
+            HStack {
+                Button("测试连接") { testHindsight() }.disabled(hindsightTesting)
+                if hindsightTesting { ProgressView().controlSize(.small) }
+                Text(hindsightTestResult).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Text("每次刷新按最近字幕检索记忆;停止字幕时(本场至少 \(AssistantPolicy.minFinalsForWriteBack) 句)把纪要写进上面的 bank。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func testHindsight() {
+        hindsightTesting = true
+        hindsightTestResult = ""
+        let url = store.hindsightURL
+        let bank = store.hindsightBank
+        Task {
+            do {
+                let client = try HindsightClient(baseURL: url, bank: bank)
+                try await client.health()
+                banks = try await client.listBanks()
+                let b = bank.trimmingCharacters(in: .whitespacesAndNewlines)
+                hindsightTestResult = banks.contains(b)
+                    ? "已连接,bank 存在"
+                    : "已连接;bank「\(b)」还不存在(首次写回会建)。现有:\(banks.joined(separator: "、"))"
+            } catch {
+                hindsightTestResult = "失败:\(HindsightClient.shortReason(error))"
+            }
+            hindsightTesting = false
+        }
     }
 
     /// 一行阈值:标题 + 当前值 + 滑杆。运行中置灰 —— 与语种 Picker 同一套语义
